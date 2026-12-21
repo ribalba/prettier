@@ -26,12 +26,8 @@ function createGetVisitorKeysFunction(
     return getVisitorKeys;
   }
 
-  return new Proxy(getVisitorKeys, {
-    apply: (target, thisArgument, argumentsList) =>
-      isFrontMatter(argumentsList[0])
-        ? FRONT_MATTER_VISITOR_KEYS
-        : Reflect.apply(target, thisArgument, argumentsList),
-  });
+  return (node) =>
+    isFrontMatter(node) ? FRONT_MATTER_VISITOR_KEYS : getVisitorKeys(node);
 }
 
 export default createGetVisitorKeysFunction;

@@ -77,6 +77,25 @@ async function initPrinter(plugin, astFormat) {
   return normalizePrinter(printer);
 }
 
+/**
+ * Make properties of the original function, like `massageAstNode.ignoredProperties`,
+ * available on the wrapper. The wrappers run for every node, a `Proxy` would do
+ * the same but is slow to call.
+ * @template {Function} T
+ * @param {T} wrapper
+ * @param {Function} original
+ * @returns {T}
+ */
+function inheritFunctionProperties(wrapper, original) {
+  Object.setPrototypeOf(wrapper, original);
+  // Every function has its own `length` and `name`
+  Object.defineProperties(wrapper, {
+    length: { value: original.length },
+    name: { value: original.name },
+  });
+  return wrapper;
+}
+
 const PRINTER_NORMALIZED_MARK = Symbol("PRINTER_NORMALIZED_MARK");
 function normalizePrinterWithoutCache(printer) {
   /* c8 ignore next 6 */
@@ -108,50 +127,45 @@ function normalizePrinterWithoutCache(printer) {
 
   let massageAstNode = originalCleanFunction;
   if (originalCleanFunction && frontMatterSupport.massageAstNode) {
-    massageAstNode = new Proxy(originalCleanFunction, {
-      apply(target, thisArgument, argumentsList) {
-        cleanFrontMatter(...argumentsList);
-        return Reflect.apply(target, thisArgument, argumentsList);
-      },
-    });
+    massageAstNode = inheritFunctionProperties(function (
+      original,
+      cloned,
+      parent,
+    ) {
+      cleanFrontMatter(original, cloned);
+      return originalCleanFunction.call(this, original, cloned, parent);
+    }, originalCleanFunction);
   }
 
   let embed = originalEmbed;
   if (originalEmbed) {
     let embedGetVisitorKeys;
-    embed = new Proxy(originalEmbed, {
-      get(target, property, receiver) {
-        if (property === "getVisitorKeys") {
-          embedGetVisitorKeys ??= originalEmbed.getVisitorKeys
-            ? createGetVisitorKeysFunction(
-                originalEmbed.getVisitorKeys,
-                /** frontMatterVisitorKeys */ frontMatterSupport.massageAstNode ||
-                  frontMatterSupport.embed,
-              )
-            : getVisitorKeys;
-          return embedGetVisitorKeys;
-        }
-
-        return Reflect.get(target, property, receiver);
+    embed = inheritFunctionProperties(function (path, options) {
+      return frontMatterSupport.embed && isEmbedFrontMatter(path)
+        ? printEmbedFrontMatter
+        : originalEmbed.call(this, path, options);
+    }, originalEmbed);
+    Object.defineProperty(embed, "getVisitorKeys", {
+      get() {
+        embedGetVisitorKeys ??= originalEmbed.getVisitorKeys
+          ? createGetVisitorKeysFunction(
+              originalEmbed.getVisitorKeys,
+              /** frontMatterVisitorKeys */ frontMatterSupport.massageAstNode ||
+                frontMatterSupport.embed,
+            )
+          : getVisitorKeys;
+        return embedGetVisitorKeys;
       },
-      apply: (target, thisArgument, argumentsList) =>
-        frontMatterSupport.embed && isEmbedFrontMatter(...argumentsList)
-          ? printEmbedFrontMatter
-          : Reflect.apply(target, thisArgument, argumentsList),
     });
   }
 
   let print = originalPrint;
   if (frontMatterSupport.print) {
-    print = new Proxy(originalPrint, {
-      apply(target, thisArgument, argumentsList) {
-        const [path] = argumentsList;
-        if (isFrontMatter(path.node)) {
-          return printFrontMatter(path);
-        }
-        return Reflect.apply(target, thisArgument, argumentsList);
-      },
-    });
+    print = inheritFunctionProperties(function (path, options, print, args) {
+      return isFrontMatter(path.node)
+        ? printFrontMatter(path)
+        : originalPrint.call(this, path, options, print, args);
+    }, originalPrint);
   }
 
   const normalizedPrinter = {
