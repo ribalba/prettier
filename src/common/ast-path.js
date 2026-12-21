@@ -1,3 +1,14 @@
+// The printers use these accessors for almost every node, so they read from the
+// stack directly instead of going through each other.
+//
+// The stack is `[root, name, value, name, value, ...]`. If the current node is in
+// an array, the last elements are `name, array, index, node`.
+
+const isInArray = (stack) => {
+  const { length } = stack;
+  return length > 2 && Array.isArray(stack[length - 3]);
+};
+
 class AstPath {
   constructor(value) {
     this.stack = [value];
@@ -5,18 +16,21 @@ class AstPath {
 
   /** @type {string | null} */
   get key() {
-    const { stack, siblings } = this;
-    return stack.at(siblings === null ? -2 : -4) ?? null;
+    const { stack } = this;
+    const keyIndex = stack.length - (isInArray(stack) ? 4 : 2);
+    return keyIndex < 0 ? null : (stack[keyIndex] ?? null);
   }
 
   /** @type {number | null} */
   get index() {
-    return this.siblings === null ? null : this.stack.at(-2);
+    const { stack } = this;
+    return isInArray(stack) ? stack[stack.length - 2] : null;
   }
 
   /** @type {object} */
   get node() {
-    return this.stack.at(-1);
+    const { stack } = this;
+    return stack[stack.length - 1];
   }
 
   /** @type {object | null} */
@@ -31,37 +45,42 @@ class AstPath {
 
   /** @type {boolean} */
   get isInArray() {
-    return this.siblings !== null;
+    return isInArray(this.stack);
   }
 
   /** @type {object[] | null} */
   get siblings() {
     const { stack } = this;
-    const maybeArray = stack.at(-3);
-    return Array.isArray(maybeArray) ? maybeArray : null;
+    return isInArray(stack) ? stack[stack.length - 3] : null;
   }
 
   /** @type {object | null} */
   get next() {
-    const { siblings } = this;
-    return siblings === null ? null : siblings[this.index + 1];
+    const { stack } = this;
+    const { length } = stack;
+    return isInArray(stack) ? stack[length - 3][stack[length - 2] + 1] : null;
   }
 
   /** @type {object | null} */
   get previous() {
-    const { siblings } = this;
-    return siblings === null ? null : siblings[this.index - 1];
+    const { stack } = this;
+    const { length } = stack;
+    return isInArray(stack) ? stack[length - 3][stack[length - 2] - 1] : null;
   }
 
   /** @type {boolean} */
   get isFirst() {
-    return this.index === 0;
+    const { stack } = this;
+    return isInArray(stack) && stack[stack.length - 2] === 0;
   }
 
   /** @type {boolean} */
   get isLast() {
-    const { siblings, index } = this;
-    return siblings !== null && index === siblings.length - 1;
+    const { stack } = this;
+    const { length } = stack;
+    return (
+      isInArray(stack) && stack[length - 2] === stack[length - 3].length - 1
+    );
   }
 
   /** @type {boolean} */
@@ -76,7 +95,17 @@ class AstPath {
 
   /** @type {object[]} */
   get ancestors() {
-    return [...this.#getAncestors()];
+    const { stack } = this;
+    const ancestors = [];
+
+    for (let index = stack.length - 3; index >= 0; index -= 2) {
+      const value = stack[index];
+      if (!Array.isArray(value)) {
+        ancestors.push(value);
+      }
+    }
+
+    return ancestors;
   }
 
   // The name of the current property is always the penultimate element of
@@ -85,7 +114,7 @@ class AstPath {
     const { stack } = this;
     const { length } = stack;
     if (length > 1) {
-      return stack.at(-2);
+      return stack[length - 2];
     }
     // Since the name is a string/number/symbol, null is a safe sentinel value
     // to return if we do not know the name of the (root) value.
@@ -96,7 +125,8 @@ class AstPath {
   // The value of the current property is always the final element of
   // this.stack.
   getValue() {
-    return this.stack.at(-1);
+    const { stack } = this;
+    return stack[stack.length - 1];
   }
 
   getNode(count = 0) {
@@ -126,7 +156,7 @@ class AstPath {
   call(callback, ...names) {
     const { stack } = this;
     const { length } = stack;
-    let value = stack.at(-1);
+    let value = stack[length - 1];
 
     for (const name of names) {
       value = value?.[name];
@@ -162,7 +192,7 @@ class AstPath {
   each(callback, ...names) {
     const { stack } = this;
     const { length } = stack;
-    let value = stack.at(-1);
+    let value = stack[length - 1];
 
     for (const name of names) {
       value = value[name];
@@ -239,9 +269,12 @@ class AstPath {
    * @internal Unstable API. Don't use in plugins for now.
    */
   findAncestor(predicate) {
-    for (const node of this.#getAncestors()) {
-      if (predicate(node)) {
-        return node;
+    const { stack } = this;
+
+    for (let index = stack.length - 3; index >= 0; index -= 2) {
+      const value = stack[index];
+      if (!Array.isArray(value) && predicate(value)) {
+        return value;
       }
     }
   }
@@ -255,24 +288,16 @@ class AstPath {
    * @internal Unstable API. Don't use in plugins for now.
    */
   hasAncestor(predicate) {
-    for (const node of this.#getAncestors()) {
-      if (predicate(node)) {
+    const { stack } = this;
+
+    for (let index = stack.length - 3; index >= 0; index -= 2) {
+      const value = stack[index];
+      if (!Array.isArray(value) && predicate(value)) {
         return true;
       }
     }
 
     return false;
-  }
-
-  *#getAncestors() {
-    const { stack } = this;
-
-    for (let index = stack.length - 3; index >= 0; index -= 2) {
-      const value = stack[index];
-      if (!Array.isArray(value)) {
-        yield value;
-      }
-    }
   }
 }
 
