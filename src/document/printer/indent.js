@@ -11,13 +11,9 @@ const INDENT_COMMAND_TYPE_STRING = 3;
   readonly length: number,
   readonly queue: readonly IndentCommand[],
   readonly root: Indent,
+  indentChild: Indent | undefined,
+  alignChildren: Map<Align["n"], Indent> | undefined,
 }} Indent
-@typedef {{
-  readonly value: '',
-  readonly length: 0,
-  readonly queue: readonly [],
-  readonly root: RootIndent,
-}} RootIndent
 @typedef {{
   readonly type: typeof INDENT_COMMAND_TYPE_WIDTH,
   readonly width: number,
@@ -38,15 +34,37 @@ const INDENT_COMMAND_TYPE_STRING = 3;
 const INDENT_COMMAND_INDENT = { type: INDENT_COMMAND_TYPE_INDENT };
 /** @type {{readonly type: typeof INDENT_COMMAND_TYPE_DEDENT}} */
 const INDENT_COMMAND_DEDENT = { type: INDENT_COMMAND_TYPE_DEDENT };
-/** @type {RootIndent} */
-const ROOT_INDENT = {
-  value: "",
-  length: 0,
-  queue: [],
-  get root() {
-    return ROOT_INDENT;
-  },
-};
+
+/**
+`indentChild` and `alignChildren` keep the results of `makeIndent` and
+`makeAlign`, because siblings in a doc ask for the same indentation again and
+again. They depend on the options, so every print needs its own root indent.
+
+@param {string} value
+@param {number} length
+@param {readonly IndentCommand[]} queue
+@param {Indent} [root] The indent itself is the root if omitted
+@returns {Indent}
+*/
+function createIndent(value, length, queue, root) {
+  const indent = {
+    value,
+    length,
+    queue,
+    root,
+    indentChild: undefined,
+    alignChildren: undefined,
+  };
+  indent.root ??= indent;
+  return indent;
+}
+
+/**
+@returns {Indent}
+*/
+function createRootIndent() {
+  return createIndent("", 0, []);
+}
 
 /**
 @param {Indent} indent
@@ -96,7 +114,7 @@ function generateIndent(indent, command, options) {
 
   flushSpaces();
 
-  return { ...indent, value, length, queue };
+  return createIndent(value, length, queue, indent.root);
 
   function addTabs(count) {
     value += "\t".repeat(count);
@@ -149,11 +167,16 @@ function makeAlign(indent, indentOptions, options) {
 
   // @ts-expect-error -- Safe
   if (indentOptions.type === "root") {
-    return { ...indent, root: indent };
+    return createIndent(indent.value, indent.length, indent.queue, indent);
   }
 
   if (indentOptions === Number.NEGATIVE_INFINITY) {
     return indent.root;
+  }
+
+  const cached = indent.alignChildren?.get(indentOptions);
+  if (cached) {
+    return cached;
   }
 
   /** @type {IndentCommand} */
@@ -169,7 +192,10 @@ function makeAlign(indent, indentOptions, options) {
     command = { type: INDENT_COMMAND_TYPE_STRING, string: indentOptions };
   }
 
-  return generateIndent(indent, command, options);
+  const child = generateIndent(indent, command, options);
+  indent.alignChildren ??= new Map();
+  indent.alignChildren.set(indentOptions, child);
+  return child;
 }
 
 /**
@@ -178,7 +204,8 @@ function makeAlign(indent, indentOptions, options) {
 @returns {Indent}
 */
 function makeIndent(indent, options) {
-  return generateIndent(indent, INDENT_COMMAND_INDENT, options);
+  indent.indentChild ??= generateIndent(indent, INDENT_COMMAND_INDENT, options);
+  return indent.indentChild;
 }
 
-export { makeAlign, makeIndent, ROOT_INDENT };
+export { createRootIndent, makeAlign, makeIndent };

@@ -21,7 +21,7 @@ import {
 } from "../builders/index.js";
 import { getDocType, propagateBreaks } from "../utilities/index.js";
 import InvalidDocError from "../utilities/invalid-doc-error.js";
-import { makeAlign, makeIndent, ROOT_INDENT } from "./indent.js";
+import { createRootIndent, makeAlign, makeIndent } from "./indent.js";
 import PrintResult from "./print-result.js";
 import { trimIndentation } from "./trim-indentation.js";
 
@@ -187,7 +187,7 @@ function printDocToString(doc, options) {
   // while loop which is much faster. The while loop below adds new
   // commands to the array instead of recursively calling `print`.
   /** @type Command[] */
-  const commands = [{ indent: ROOT_INDENT, mode: MODE_BREAK, doc }];
+  const commands = [{ indent: createRootIndent(), mode: MODE_BREAK, doc }];
   let shouldRemeasure = false;
   /** @type Command[] */
   const lineSuffix = [];
