@@ -1,0 +1,49 @@
+{
+  "tests": 5081,
+  "benchmark": {
+    "js babel": {
+      "iterations": 55,
+      "check": "93221fee89be5667-1376035"
+    },
+    "js other options": {
+      "iterations": 60,
+      "check": "ab52b08d4435516f-1426430"
+    },
+    "jsx": {
+      "iterations": 126,
+      "check": "9166f975692a3056-1410334"
+    },
+    "ts typescript": {
+      "iterations": 32,
+      "check": "91c50bcf03c48b21-889014"
+    },
+    "css": {
+      "iterations": 107,
+      "check": "2c640c7f79937e09-676451"
+    },
+    "less": {
+      "iterations": 21,
+      "check": "b4cfbb799c6f5de7-465728"
+    },
+    "markdown": {
+      "iterations": 7,
+      "check": "33fb2751c65e25b4-197155"
+    },
+    "yaml": {
+      "iterations": 136,
+      "check": "55d25bc1c3b6194a-1116042"
+    },
+    "html": {
+      "iterations": 6,
+      "check": "4b0fbd4468e5c1ea-131946"
+    },
+    "json": {
+      "iterations": 472,
+      "check": "b70c787853a28d27-4305002"
+    },
+    "check js": {
+      "iterations": 33,
+      "check": "6b86b273ff34fce1-33"
+    }
+  }
+}
