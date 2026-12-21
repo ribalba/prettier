@@ -241,15 +241,46 @@ function getFencedCodeBlockValue(node, originalText) {
   return value;
 }
 
+/**
+ * Clones the AST, `handler` returns the node to clone.
+ * `parentStack` starts with the parent of the node and ends with the root.
+ */
 function mapAst(ast, handler) {
   return (function preorder(node, index, parentStack) {
     const newNode = { ...handler(node, index, parentStack) };
-    newNode.children &&= newNode.children.map((child, index) =>
-      preorder(child, index, [newNode, ...parentStack]),
-    );
+    if (newNode.children) {
+      const childParentStack = [newNode, ...parentStack];
+      newNode.children = newNode.children.map((child, index) =>
+        preorder(child, index, childParentStack),
+      );
+    }
 
     return newNode;
   })(ast, null, []);
+}
+
+/**
+ * Visits all nodes without cloning them, parents first. `handler` can change
+ * the node, or replace it in the `children` of its parent, the children of the
+ * replacement are not visited.
+ * `ancestors` starts with the root and ends with the parent of the node. It's the
+ * same array for all nodes, so don't keep a reference to it.
+ */
+function walkAst(ast, handler) {
+  const ancestors = [];
+
+  (function preorder(node, index) {
+    handler(node, index, ancestors);
+
+    const { children } = node;
+    if (children) {
+      ancestors.push(node);
+      for (let index = 0; index < children.length; index++) {
+        preorder(children[index], index);
+      }
+      ancestors.pop();
+    }
+  })(ast, null);
 }
 
 function isAutolink(node) {
@@ -342,4 +373,5 @@ export {
   KIND_NON_CJK,
   mapAst,
   splitText,
+  walkAst,
 };

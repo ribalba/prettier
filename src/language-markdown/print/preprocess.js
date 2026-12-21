@@ -1,5 +1,10 @@
 import htmlWhitespace from "../../utilities/html-whitespace.js";
-import { getOrderedListItemInfo, mapAst, splitText } from "../utilities.js";
+import {
+  getOrderedListItemInfo,
+  mapAst,
+  splitText,
+  walkAst,
+} from "../utilities.js";
 import { getBlockquoteRawText } from "../utilities/get-blockquote-raw-text.js";
 
 // 0x0 ~ 0x10ffff
@@ -7,29 +12,30 @@ const isSingleCharRegex = /^\\?.$/su;
 const isNewLineBlockquoteRegex = /^\n *>[ >]*$/;
 
 function preprocess(ast, options) {
+  // The first step clones the AST, the other steps change the clone in place
   if (options.parser === "mdx") {
     ast = restoreUnescapedCharacter(ast, options);
   } else {
     ast = addRawToText(ast, options);
   }
-  ast = mergeContinuousTexts(ast);
+  mergeContinuousTexts(ast);
   if (options.parser === "mdx") {
-    ast = transformIndentedCodeblockAndMarkItsParentList(ast, options);
+    transformIndentedCodeblockAndMarkItsParentList(ast, options);
   } else {
-    ast = transformIndentedCodeblock(ast, options);
+    transformIndentedCodeblock(ast, options);
   }
   if (options.parser !== "mdx") {
-    ast = markOriginalImageAndLinkAlt(ast, options);
+    markOriginalImageAndLinkAlt(ast, options);
   }
   if (options.parser === "mdx") {
-    ast = markAlignedListLegacy(ast, options);
+    markAlignedListLegacy(ast, options);
   } else {
-    ast = markAlignedList(ast, options);
+    markAlignedList(ast, options);
   }
   if (options.parser === "mdx") {
-    ast = splitTextIntoSentencesLegacy(ast);
+    splitTextIntoSentencesLegacy(ast);
   } else {
-    ast = splitTextIntoSentences(ast);
+    splitTextIntoSentences(ast);
   }
   return ast;
 }
@@ -78,9 +84,9 @@ function addRawToText(ast, options) {
 }
 
 function mergeChildren(ast, shouldMerge, mergeNode) {
-  return mapAst(ast, (node) => {
+  walkAst(ast, (node) => {
     if (!node.children) {
-      return node;
+      return;
     }
 
     const children = [];
@@ -100,12 +106,14 @@ function mergeChildren(ast, shouldMerge, mergeNode) {
       lastChild = child;
     }
 
-    return changed ? { ...node, children } : node;
+    if (changed) {
+      node.children = children;
+    }
   });
 }
 
 function mergeContinuousTexts(ast) {
-  return mergeChildren(
+  mergeChildren(
     ast,
     (prevNode, node) => prevNode.type === "text" && node.type === "text",
     (prevNode, node) => ({
@@ -120,12 +128,13 @@ function mergeContinuousTexts(ast) {
 }
 
 function splitTextIntoSentencesLegacy(ast) {
-  return mapAst(ast, (node, index, [parentNode]) => {
+  walkAst(ast, (node, index, ancestors) => {
     if (node.type !== "text") {
-      return node;
+      return;
     }
 
     let { value } = node;
+    const parentNode = ancestors.at(-1);
 
     if (parentNode.type === "paragraph") {
       // CommonMark doesn't remove trailing/leading \f, but it should be
@@ -138,7 +147,7 @@ function splitTextIntoSentencesLegacy(ast) {
       }
     }
 
-    return {
+    parentNode.children[index] = {
       type: "sentence",
       position: node.position,
       children: splitText(value),
@@ -148,11 +157,11 @@ function splitTextIntoSentencesLegacy(ast) {
 
 function splitTextIntoSentences(ast) {
   const canOpenAccidentalWikiLink = new Set();
-  const riskyParagraphPositions = new Set(); // we can't use nodes themselves because they will be cloned.
+  const riskyParagraphs = new Set();
 
-  walkAst(ast, (node, parentStack) => {
+  walkAst(ast, (node, index, ancestors) => {
     if (node.type === "wikiLink") {
-      markAncestors(parentStack); // word wrapping can accidentally merge nodes like `[[foo\n[[wiki link]]`
+      markAncestors(ancestors); // word wrapping can accidentally merge nodes like `[[foo\n[[wiki link]]`
       return;
     }
 
@@ -161,7 +170,7 @@ function splitTextIntoSentences(ast) {
     }
 
     if (node.raw.includes("[[")) {
-      for (const ancestor of parentStack) {
+      for (const ancestor of ancestors) {
         if (ancestor.type === "paragraph") {
           canOpenAccidentalWikiLink.add(ancestor);
         }
@@ -169,13 +178,13 @@ function splitTextIntoSentences(ast) {
     }
 
     if (node.raw.includes("]]")) {
-      markAncestors(parentStack);
+      markAncestors(ancestors);
     }
   });
 
-  return mapAst(ast, (node, index, parentStack) => {
+  walkAst(ast, (node, index, ancestors) => {
     if (node.type !== "text") {
-      return node;
+      return;
     }
 
     // NOTE: there's trade-off between using `node.value` or `node.raw` here.
@@ -185,26 +194,24 @@ function splitTextIntoSentences(ast) {
 
     // A setext heading's text can span multiple raw source lines too, e.g.
     // `> Title\n> continued\n> ===`.
-    const paragraphIndex = parentStack.findIndex(
+    const paragraphIndex = ancestors.findLastIndex(
       (ancestor) =>
-        ancestor?.type === "paragraph" || ancestor?.type === "heading",
+        ancestor.type === "paragraph" || ancestor.type === "heading",
     );
 
     const paragraphNode =
-      paragraphIndex === -1 ? undefined : parentStack[paragraphIndex];
+      paragraphIndex === -1 ? undefined : ancestors[paragraphIndex];
+    const parentNode = ancestors.at(-1);
 
     if (paragraphNode) {
-      if (
-        parentStack
-          .slice(paragraphIndex + 1)
-          .some((ancestor) => ancestor?.type === "blockquote")
-      ) {
+      const blockquoteIndex = ancestors.findIndex(
+        (ancestor) => ancestor.type === "blockquote",
+      );
+      if (blockquoteIndex !== -1 && blockquoteIndex < paragraphIndex) {
         text = getBlockquoteRawText(text, node);
       }
 
-      const parentNode = parentStack[0];
-
-      if (parentNode?.type === "paragraph") {
+      if (parentNode.type === "paragraph") {
         if (index === 0) {
           text = htmlWhitespace.trimStart(text);
         }
@@ -214,48 +221,35 @@ function splitTextIntoSentences(ast) {
       }
     }
 
-    if (paragraphNode && riskyParagraphPositions.has(paragraphNode.position)) {
-      return {
-        type: "text",
-        position: node.position,
-        value: text,
-      };
-    }
-
-    return {
-      type: "sentence",
-      position: node.position,
-      children: splitText(text),
-    };
+    parentNode.children[index] = riskyParagraphs.has(paragraphNode)
+      ? {
+          type: "text",
+          position: node.position,
+          value: text,
+        }
+      : {
+          type: "sentence",
+          position: node.position,
+          children: splitText(text),
+        };
   });
 
-  function walkAst(ast, handler) {
-    return (function preorder(node, parentStack) {
-      handler(node, parentStack);
-      if (node.children) {
-        for (const child of node.children) {
-          preorder(child, [node, ...parentStack]);
-        }
-      }
-    })(ast, []);
-  }
-
-  function markAncestors(parentStack) {
-    for (const ancestor of parentStack) {
+  function markAncestors(ancestors) {
+    for (const ancestor of ancestors) {
       if (
         ancestor.type === "paragraph" &&
         canOpenAccidentalWikiLink.has(ancestor)
       ) {
-        riskyParagraphPositions.add(ancestor.position);
+        riskyParagraphs.add(ancestor);
       }
     }
   }
 }
 
 function transformIndentedCodeblock(ast, options) {
-  return mapAst(ast, (node) => {
+  walkAst(ast, (node) => {
     if (node.type !== "code") {
-      return node;
+      return;
     }
     // the first char may point to `\n`, e.g. `\n\t\tbar`, just ignore it
     const isIndented = /^\n?(?: {4,}|\t)/.test(
@@ -266,12 +260,11 @@ function transformIndentedCodeblock(ast, options) {
     );
 
     node.isIndented = isIndented;
-    return node;
   });
 }
 
 function transformIndentedCodeblockAndMarkItsParentList(ast, options) {
-  return mapAst(ast, (node, index, parentStack) => {
+  walkAst(ast, (node, index, ancestors) => {
     if (node.type === "code") {
       // the first char may point to `\n`, e.g. `\n\t\tbar`, just ignore it
       const isIndented = /^\n?(?: {4,}|\t)/.test(
@@ -284,8 +277,8 @@ function transformIndentedCodeblockAndMarkItsParentList(ast, options) {
       node.isIndented = isIndented;
 
       if (isIndented) {
-        for (let i = 0; i < parentStack.length; i++) {
-          const parent = parentStack[i];
+        for (let i = ancestors.length - 1; i >= 0; i--) {
+          const parent = ancestors[i];
 
           // no need to check checked items
           if (parent.hasIndentedCodeblock) {
@@ -298,25 +291,24 @@ function transformIndentedCodeblockAndMarkItsParentList(ast, options) {
         }
       }
     }
-    return node;
   });
 }
 
 // remark 11 removes nested links so we need to recover the original alt text
 function markOriginalImageAndLinkAlt(ast, options) {
   const { originalText } = options;
-  return mapAst(ast, (node) => {
+  walkAst(ast, (node) => {
     if (node.type === "image" || node.type === "imageReference") {
       node.originalAltText = getBracketContent(
         originalText,
         node.position.start.offset,
         node.position.end.offset,
       );
-      return node;
+      return;
     }
 
     if (node.type !== "link" || !node.url) {
-      return node;
+      return;
     }
 
     const originalAlt = getBracketContent(
@@ -328,8 +320,6 @@ function markOriginalImageAndLinkAlt(ast, options) {
     if (originalAlt && /[[\]]/.test(originalAlt)) {
       node.originalLabelText = originalAlt;
     }
-
-    return node;
   });
 }
 
@@ -367,28 +357,25 @@ function getBracketContent(text, startOffset, endOffset) {
 }
 
 function markAlignedList(ast, options) {
-  return mapAst(ast, (node, index, parentStack) => {
+  walkAst(ast, (node, index, ancestors) => {
     if (node.type === "list" && node.children.length > 0) {
       // if one of its parents is not aligned, it's not possible to be aligned in sub-lists
-      for (let i = 0; i < parentStack.length; i++) {
-        const parent = parentStack[i];
+      for (const parent of ancestors) {
         if (parent.type === "list" && !parent.isAligned) {
           node.isAligned = false;
-          return node;
+          return;
         }
       }
 
-      const next = parentStack[0]?.children[index + 1];
+      const next = ancestors.at(-1)?.children[index + 1];
       if (next?.type === "code" && next.isIndented) {
         // hard to align in this case
         node.isAligned = false;
-        return node;
+        return;
       }
 
       node.isAligned = isAligned(node);
     }
-
-    return node;
   });
 
   function getListItemStart(listItem) {
@@ -483,21 +470,18 @@ function markAlignedList(ast, options) {
 }
 
 function markAlignedListLegacy(ast, options) {
-  return mapAst(ast, (node, index, parentStack) => {
+  walkAst(ast, (node, index, ancestors) => {
     if (node.type === "list" && node.children.length > 0) {
       // if one of its parents is not aligned, it's not possible to be aligned in sub-lists
-      for (let i = 0; i < parentStack.length; i++) {
-        const parent = parentStack[i];
+      for (const parent of ancestors) {
         if (parent.type === "list" && !parent.isAligned) {
           node.isAligned = false;
-          return node;
+          return;
         }
       }
 
       node.isAligned = isAligned(node);
     }
-
-    return node;
   });
 
   function getListItemStart(listItem) {
