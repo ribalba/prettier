@@ -64,22 +64,30 @@ function fits(
 
   let restCommandsIndex = restCommands.length;
   let hasPendingSpace = false;
-  /** @type {Array<Omit<Command, 'indent'>>} */
-  const commands = [next];
+  // Two parallel stacks instead of one stack of `{ mode, doc }` objects, this
+  // function visits a lot of docs and would create an object for each of them.
+  // Always push to and pop from both.
+  /** @type {any[]} */
+  const docs = [next.doc];
+  /** @type {Mode[]} */
+  const modes = [next.mode];
   // `output` is only used for width counting because `trim` requires to look
   // backwards for space characters.
   let output = "";
   while (remainingWidth >= 0) {
-    if (commands.length === 0) {
+    if (docs.length === 0) {
       if (restCommandsIndex === 0) {
         return true;
       }
-      commands.push(restCommands[--restCommandsIndex]);
+      const restCommand = restCommands[--restCommandsIndex];
+      docs.push(restCommand.doc);
+      modes.push(restCommand.mode);
 
       continue;
     }
 
-    const { mode, doc } = commands.pop();
+    const doc = docs.pop();
+    const mode = modes.pop();
     const docType = getDocType(doc);
     switch (docType) {
       case DOC_TYPE_STRING:
@@ -100,7 +108,8 @@ function fits(
         const parts = docType === DOC_TYPE_ARRAY ? doc : doc.parts;
         const end = doc[DOC_FILL_PRINTED_LENGTH] ?? 0;
         for (let index = parts.length - 1; index >= end; index--) {
-          commands.push({ mode, doc: parts[index] });
+          docs.push(parts[index]);
+          modes.push(mode);
         }
         break;
       }
@@ -109,7 +118,8 @@ function fits(
       case DOC_TYPE_ALIGN:
       case DOC_TYPE_INDENT_IF_BREAK:
       case DOC_TYPE_LABEL:
-        commands.push({ mode, doc: doc.contents });
+        docs.push(doc.contents);
+        modes.push(mode);
         break;
 
       case DOC_TYPE_TRIM: {
@@ -129,7 +139,8 @@ function fits(
           doc.expandedStates && groupMode === MODE_BREAK
             ? doc.expandedStates.at(-1)
             : doc.contents;
-        commands.push({ mode: groupMode, doc: contents });
+        docs.push(contents);
+        modes.push(groupMode);
         break;
       }
 
@@ -140,7 +151,8 @@ function fits(
         const contents =
           groupMode === MODE_BREAK ? doc.breakContents : doc.flatContents;
         if (contents) {
-          commands.push({ mode, doc: contents });
+          docs.push(contents);
+          modes.push(mode);
         }
         break;
       }
