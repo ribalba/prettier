@@ -95,21 +95,76 @@ function mapDoc(doc, cb) {
 }
 
 function findInDoc(doc, fn, defaultValue) {
-  let result = defaultValue;
-  let shouldSkipFurtherProcessing = false;
-  function findInDocOnEnterFn(doc) {
-    if (shouldSkipFurtherProcessing) {
-      return false;
+  return searchDoc(doc, fn, defaultValue, /* shouldVisitStrings */ true);
+}
+
+// Visits docs in the same order as `traverseDoc`, but `traverseDoc` can only skip
+// children, this returns at the first result and leaves the rest untouched.
+function searchDoc(doc, fn, defaultValue, shouldVisitStrings) {
+  const docsStack = [doc];
+
+  while (docsStack.length > 0) {
+    const doc = docsStack.pop();
+    const docType = getDocType(doc);
+
+    if (!docType) {
+      throw new InvalidDocError(doc);
     }
 
-    const maybeResult = fn(doc);
-    if (maybeResult !== undefined) {
-      shouldSkipFurtherProcessing = true;
-      result = maybeResult;
+    if (docType === DOC_TYPE_STRING && !shouldVisitStrings) {
+      continue;
+    }
+
+    const result = fn(doc);
+    if (result !== undefined) {
+      return result;
+    }
+
+    // Push in reverse order, so that the first child is popped first
+    switch (docType) {
+      case DOC_TYPE_ARRAY:
+      case DOC_TYPE_FILL: {
+        const parts = docType === DOC_TYPE_ARRAY ? doc : doc.parts;
+        for (let index = parts.length - 1; index >= 0; index--) {
+          const part = parts[index];
+          if (shouldVisitStrings || typeof part !== "string") {
+            docsStack.push(part);
+          }
+        }
+        break;
+      }
+
+      case DOC_TYPE_IF_BREAK:
+        docsStack.push(doc.flatContents, doc.breakContents);
+        break;
+
+      case DOC_TYPE_GROUP:
+      // The expanded states of conditional groups are not visited
+      // fallthrough
+      case DOC_TYPE_ALIGN:
+      case DOC_TYPE_INDENT:
+      case DOC_TYPE_INDENT_IF_BREAK:
+      case DOC_TYPE_LABEL:
+      case DOC_TYPE_LINE_SUFFIX:
+        docsStack.push(doc.contents);
+        break;
+
+      case DOC_TYPE_STRING:
+      case DOC_TYPE_CURSOR:
+      case DOC_TYPE_TRIM:
+      case DOC_TYPE_LINE_SUFFIX_BOUNDARY:
+      case DOC_TYPE_LINE:
+      case DOC_TYPE_BREAK_PARENT:
+        // No children
+        break;
+
+      default:
+        /* c8 ignore next */
+        throw new InvalidDocError(doc);
     }
   }
-  traverseDoc(doc, findInDocOnEnterFn);
-  return result;
+
+  return defaultValue;
 }
 
 function willBreakFn(doc) {
@@ -125,7 +180,7 @@ function willBreakFn(doc) {
 }
 
 function willBreak(doc) {
-  return findInDoc(doc, willBreakFn, false);
+  return searchDoc(doc, willBreakFn, false, /* shouldVisitStrings */ false);
 }
 
 function breakParentGroup(groupStack) {
@@ -375,7 +430,7 @@ function canBreakFn(doc) {
 }
 
 function canBreak(doc) {
-  return findInDoc(doc, canBreakFn, false);
+  return searchDoc(doc, canBreakFn, false, /* shouldVisitStrings */ false);
 }
 
 function inheritLabel(doc, fn) {
