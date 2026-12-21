@@ -142,35 +142,99 @@ function breakParentGroup(groupStack) {
   return null;
 }
 
+// Using a unique object to compare by reference.
+const groupExitMarker = {};
+
+// This runs for every printed doc and only groups need a step on exit, so it
+// has its own loop instead of using `traverseDoc`, which visits every doc twice
+// if there is an `onExit` callback. The order of visits is the same.
 function propagateBreaks(doc) {
   const alreadyVisitedSet = new Set();
   const groupStack = [];
-  function propagateBreaksOnEnterFn(doc) {
-    if (doc.type === DOC_TYPE_BREAK_PARENT) {
-      breakParentGroup(groupStack);
-    }
-    if (doc.type === DOC_TYPE_GROUP) {
-      groupStack.push(doc);
-      if (alreadyVisitedSet.has(doc)) {
-        return false;
-      }
-      alreadyVisitedSet.add(doc);
-    }
-  }
-  function propagateBreaksOnExitFn(doc) {
-    if (doc.type === DOC_TYPE_GROUP) {
+  const docsStack = [doc];
+
+  while (docsStack.length > 0) {
+    const doc = docsStack.pop();
+
+    if (doc === groupExitMarker) {
       const group = groupStack.pop();
       if (group.break) {
         breakParentGroup(groupStack);
       }
+      continue;
+    }
+
+    if (typeof doc === "string") {
+      continue;
+    }
+
+    if (Array.isArray(doc)) {
+      pushParts(docsStack, doc);
+      continue;
+    }
+
+    switch (doc?.type) {
+      case DOC_TYPE_BREAK_PARENT:
+        breakParentGroup(groupStack);
+        break;
+
+      case DOC_TYPE_GROUP:
+        if (alreadyVisitedSet.has(doc)) {
+          // The contents are done, but the parent can be a different one
+          if (doc.break) {
+            breakParentGroup(groupStack);
+          }
+          break;
+        }
+
+        alreadyVisitedSet.add(doc);
+        groupStack.push(doc);
+        docsStack.push(groupExitMarker);
+        if (doc.expandedStates) {
+          pushParts(docsStack, doc.expandedStates);
+        } else {
+          docsStack.push(doc.contents);
+        }
+        break;
+
+      case DOC_TYPE_FILL:
+        pushParts(docsStack, doc.parts);
+        break;
+
+      case DOC_TYPE_IF_BREAK:
+        docsStack.push(doc.flatContents, doc.breakContents);
+        break;
+
+      case DOC_TYPE_ALIGN:
+      case DOC_TYPE_INDENT:
+      case DOC_TYPE_INDENT_IF_BREAK:
+      case DOC_TYPE_LABEL:
+      case DOC_TYPE_LINE_SUFFIX:
+        docsStack.push(doc.contents);
+        break;
+
+      case DOC_TYPE_CURSOR:
+      case DOC_TYPE_TRIM:
+      case DOC_TYPE_LINE_SUFFIX_BOUNDARY:
+      case DOC_TYPE_LINE:
+        // No children
+        break;
+
+      default:
+        throw new InvalidDocError(doc);
     }
   }
-  traverseDoc(
-    doc,
-    propagateBreaksOnEnterFn,
-    propagateBreaksOnExitFn,
-    /* shouldTraverseConditionalGroups */ true,
-  );
+}
+
+// In reverse order, so that the first part is popped first
+function pushParts(docsStack, parts) {
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const part = parts[index];
+    // Strings can't break
+    if (typeof part !== "string") {
+      docsStack.push(part);
+    }
+  }
 }
 
 function removeLinesFn(doc) {
