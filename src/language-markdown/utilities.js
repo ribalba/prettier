@@ -37,6 +37,12 @@ const KIND_CJK_PUNCTUATION = "cjk-punctuation";
 
 const K_REGEXP = /\p{Script_Extensions=Hangul}/u;
 
+// The capturing group keeps the CJK characters in the result of `String#split`
+const CJK_SPLIT_REGEXP = new RegExp(`(${CJK_REGEXP.source})`, "u");
+
+// `CJK_REGEXP` matches none of these characters, such words need no split
+const PRINTABLE_ASCII_REGEXP = /^[!-~]*$/;
+
 /**
  * @typedef {" " | "\n" | ""} WhitespaceValue
  * @typedef { KIND_NON_CJK | KIND_CJ_LETTER | KIND_K_LETTER | KIND_CJK_PUNCTUATION } WordKind
@@ -82,7 +88,9 @@ function splitText(text) {
       continue;
     }
 
-    const innerTokens = token.split(new RegExp(`(${CJK_REGEXP.source})`, "u"));
+    const innerTokens = PRINTABLE_ASCII_REGEXP.test(token)
+      ? [token]
+      : token.split(CJK_SPLIT_REGEXP);
     for (const [innerIndex, innerToken] of innerTokens.entries()) {
       if (
         (innerIndex === 0 || innerIndex === innerTokens.length - 1) &&
