@@ -14,9 +14,7 @@ import { locEnd, locStart } from "../../loc.js";
 import {
   getPropOfDeclNode,
   hasEmptyRawBefore,
-  insideAtRuleNode,
   insideURLFunctionInImportAtRuleNode,
-  insideValueFunctionNode,
   isAdditionNode,
   isAtWordPlaceholderNode,
   isColonNode,
@@ -89,7 +87,14 @@ function printCommaSeparatedValueGroup(path, options, print) {
    */
   /** @type {Doc[]} */
   let parts = [""];
-  const insideURLFunction = insideValueFunctionNode(path, "url");
+
+  // The ancestors are the same for all groups, so look them up before the loop
+  const atRuleName = atRuleAncestorNode?.name.toLowerCase();
+  const functionName = path
+    .findAncestor((node) => node.type === "value-func")
+    ?.value?.toLowerCase();
+  const insideURLFunction = functionName === "url";
+  const insideCalcFunction = functionName === "calc";
 
   let insideSCSSInterpolationInString = false;
   let didBreak = false;
@@ -124,7 +129,7 @@ function printCommaSeparatedValueGroup(path, options, print) {
 
     // Ignore SCSS @forward wildcard suffix
     if (
-      insideAtRuleNode(path, "forward") &&
+      atRuleName === "forward" &&
       iNode.type === "value-word" &&
       iNode.value &&
       iPrevNode !== undefined &&
@@ -138,7 +143,7 @@ function printCommaSeparatedValueGroup(path, options, print) {
 
     // Ignore Tailwind `@utility` directive ( https://tailwindcss.com/docs/adding-custom-styles#functional-utilities )
     if (
-      insideAtRuleNode(path, "utility") &&
+      atRuleName === "utility" &&
       iNode.type === "value-word" &&
       iNextNode &&
       iNextNode.type === "value-operator" &&
@@ -356,7 +361,7 @@ function printCommaSeparatedValueGroup(path, options, print) {
     // (i.e. `type(<number> +)`, `type(<color> +)`)
     if (
       isAdditionNode(iNextNode) &&
-      insideValueFunctionNode(path, "type") &&
+      functionName === "type" &&
       hasEmptyRawBefore(iNextNode)
     ) {
       continue;
@@ -373,7 +378,7 @@ function printCommaSeparatedValueGroup(path, options, print) {
     // due to the fact that it is not valid syntax
     // (i.e. `calc(1px+1px)`, `calc(1px+ 1px)`, `calc(1px +1px)`, `calc(1px + 1px)`)
     if (
-      insideValueFunctionNode(path, "calc") &&
+      insideCalcFunction &&
       (isAdditionNode(iNode) ||
         isAdditionNode(iNextNode) ||
         isSubtractionNode(iNode) ||
@@ -420,7 +425,7 @@ function printCommaSeparatedValueGroup(path, options, print) {
     // Formatting `/`, `+`, `-` sign
     if (
       !(isMultiplicationNode(iNextNode) || isMultiplicationNode(iNode)) &&
-      !insideValueFunctionNode(path, "calc") &&
+      !insideCalcFunction &&
       !isColorAdjusterNode &&
       ((isDivisionNode(iNextNode) && !requireSpaceBeforeOperator) ||
         (isDivisionNode(iNode) && !requireSpaceAfterOperator) ||
@@ -474,10 +479,7 @@ function printCommaSeparatedValueGroup(path, options, print) {
     }
 
     // At-rule `namespace` should be in one line
-    if (
-      atRuleAncestorNode &&
-      atRuleAncestorNode.name.toLowerCase() === "namespace"
-    ) {
+    if (atRuleName === "namespace") {
       parts.push([parts.pop(), " "]);
 
       continue;
