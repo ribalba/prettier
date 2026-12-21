@@ -9,7 +9,7 @@ let hasDeprecationWarned;
 /**
  * @param {*} options
  * @param {*} optionInfos
- * @param {{ logger?: false; isCLI?: boolean; passThrough?: string[] | boolean; FlagSchema?: any; descriptor?: any }} param2
+ * @param {{ logger?: false; isCLI?: boolean; passThrough?: string[] | boolean; FlagSchema?: any; descriptor?: any; schemas?: any[] }} param2
  */
 function normalizeOptions(
   options,
@@ -20,6 +20,8 @@ function normalizeOptions(
     passThrough = false,
     FlagSchema,
     descriptor,
+    // Result of `optionInfosToSchemas(optionInfos)`, if the caller has it already
+    schemas,
   } = {},
 ) {
   // TODO: Move CLI related part into `/src/cli`
@@ -51,7 +53,7 @@ function normalizeOptions(
           !passThrough.includes(key) ? undefined : { [key]: value }
       : (key, value) => ({ [key]: value });
 
-  const schemas = optionInfosToSchemas(optionInfos, { isCLI, FlagSchema });
+  schemas ??= optionInfosToSchemas(optionInfos, { isCLI, FlagSchema });
   const normalizer = new vnopts.Normalizer(schemas, {
     logger,
     unknown,
@@ -75,7 +77,7 @@ function normalizeOptions(
   return normalized;
 }
 
-function optionInfosToSchemas(optionInfos, { isCLI, FlagSchema }) {
+function optionInfosToSchemas(optionInfos, { isCLI, FlagSchema } = {}) {
   const schemas = [];
 
   if (isCLI) {
@@ -213,3 +215,4 @@ function optionInfoToSchema(optionInfo, { isCLI, optionInfos, FlagSchema }) {
 }
 
 export default normalizeOptions;
+export { optionInfosToSchemas };
